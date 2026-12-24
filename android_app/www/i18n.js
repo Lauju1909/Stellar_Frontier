@@ -234,7 +234,21 @@
     return str;
   }
 
-  const api = { TRANSLATIONS, t };
+  function detectSystemLang(overrideLang) {
+    const raw =
+      overrideLang ||
+      (typeof navigator !== "undefined" &&
+        ((navigator.languages && navigator.languages[0]) || navigator.language)) ||
+      "en";
+    return String(raw).toLowerCase().startsWith("de") ? "de" : "en";
+  }
+
+  function resolveLang(pref, overrideLang) {
+    if (pref === "de" || pref === "en") return pref;
+    return detectSystemLang(overrideLang);
+  }
+
+  const api = { TRANSLATIONS, t, detectSystemLang, resolveLang };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SF_I18N = api;
 })(typeof window !== "undefined" ? window : globalThis);

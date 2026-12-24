@@ -1,10 +1,11 @@
 /* Stellar Frontier - Android TalkBack-Optimized Controller */
 (function () {
-  const { t } = window.SF_I18N;
+  const { t, resolveLang } = window.SF_I18N;
   const { COMMODITIES, SHIPS, STATIONS, UPGRADE_KEYS, OFFICERS, GalaxyEngine } = window.SF_ENGINE;
   const SAVE_KEY = "stellar_frontier_save_v1";
 
-  let lang = "de";
+  let langPref = "auto";
+  let lang = resolveLang("auto");
   let activeTab = "cockpit";
   let audioCtx = null;
   let radarTimer = null;
@@ -14,14 +15,16 @@
     const saved = localStorage.getItem(SAVE_KEY);
     if (saved) {
       const obj = JSON.parse(saved);
-      if (obj.lang) lang = obj.lang;
+      if (obj.langPref) langPref = obj.langPref;
+      else if (obj.lang) langPref = obj.lang;
+      lang = resolveLang(langPref);
       if (obj.game) engine.loadJSON(obj.game);
     }
   } catch (_) {}
 
   function saveState() {
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ lang, game: engine.toJSON() }));
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ langPref, lang, game: engine.toJSON() }));
     } catch (_) {}
   }
 
@@ -360,9 +363,16 @@
 
   document.getElementById("btn-lang").addEventListener("click", () => {
     lang = lang === "de" ? "en" : "de";
+    langPref = lang;
     saveState();
     render();
     say(t("langSwitched", lang));
+  });
+  window.addEventListener("languagechange", () => {
+    if (langPref === "auto") {
+      lang = resolveLang("auto");
+      render();
+    }
   });
   document.getElementById("btn-status").addEventListener("click", () => {
     say(document.getElementById("status-strip").textContent);

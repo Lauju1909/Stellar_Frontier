@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from typing import List, Tuple
 
 import pygame
@@ -18,6 +20,7 @@ from core.galaxy_engine import (
     GalaxyEngine,
 )
 from core.i18n import t
+from core.lang_detect import resolve_language
 from core.tts import DesktopTTS
 from core.updater import check_for_updates, download_and_apply_update
 
@@ -29,7 +32,9 @@ WINDOW_H = 560
 class StellarFrontierApp:
     def __init__(self, headless: bool = False) -> None:
         self.headless = headless
-        self.lang = "de"
+        self._settings_path = os.path.join(os.path.expanduser("~"), ".stellar_frontier", "settings.json")
+        self.lang_pref = self._load_lang_pref()
+        self.lang = resolve_language(self.lang_pref)
         self.engine = GalaxyEngine()
         self.tts = DesktopTTS(lang=self.lang, silent=headless)
         self.audio = SpaceAudioEngine(enabled=not headless)
@@ -59,8 +64,27 @@ class StellarFrontierApp:
         self.last_msg = text
         self.tts.speak(text, interrupt=interrupt)
 
+    def _load_lang_pref(self) -> str:
+        try:
+            if os.path.exists(self._settings_path):
+                with open(self._settings_path, "r", encoding="utf-8") as f:
+                    return str(json.load(f).get("language", "auto"))
+        except Exception:
+            pass
+        return "auto"
+
+    def _save_lang_pref(self) -> None:
+        try:
+            os.makedirs(os.path.dirname(self._settings_path), exist_ok=True)
+            with open(self._settings_path, "w", encoding="utf-8") as f:
+                json.dump({"language": self.lang_pref}, f)
+        except Exception:
+            pass
+
     def _toggle_language(self) -> None:
         self.lang = "en" if self.lang == "de" else "de"
+        self.lang_pref = self.lang
+        self._save_lang_pref()
         self.tts.set_language(self.lang)
         if not self.headless:
             pygame.display.set_caption(t("app_title", self.lang))

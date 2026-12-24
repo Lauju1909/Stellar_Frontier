@@ -68,3 +68,13 @@ assert(g3.runDeepScan().ok);
 assert(g3.advanceStory().ok);
 assert.strictEqual(g3.storyStep, 1);
 console.log("STELLAR FRONTIER v1.1.0 ANDROID EXPANSION TESTS PASSED!");
+
+// Auto system language detection check
+const { detectSystemLang, resolveLang } = require('./www/i18n.js');
+assert.strictEqual(detectSystemLang('de-DE'), 'de');
+assert.strictEqual(detectSystemLang('de-AT'), 'de');
+assert.strictEqual(detectSystemLang('en-US'), 'en');
+assert.strictEqual(detectSystemLang('fr-FR'), 'en');
+assert.strictEqual(resolveLang('auto', 'en-GB'), 'en');
+assert.strictEqual(resolveLang('auto', 'de-CH'), 'de');
+assert.strictEqual(resolveLang('de', 'en-US'), 'de');
