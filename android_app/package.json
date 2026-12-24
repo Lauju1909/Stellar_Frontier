@@ -1,0 +1,15 @@
+{
+  "name": "stellar_frontier_android",
+  "version": "1.0.0",
+  "description": "Stellar Frontier - Accessible Space Trading & Empire Audio Game (Android / TalkBack, DE/EN)",
+  "main": "www/app.js",
+  "scripts": {
+    "test": "node test_simulation.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@capacitor/android": "^7.2.0",
+    "@capacitor/cli": "^7.2.0",
+    "@capacitor/core": "^7.2.0"
+  }
+}

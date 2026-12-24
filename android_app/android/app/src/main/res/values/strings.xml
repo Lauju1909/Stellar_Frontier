@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Stellar Frontier</string>
+    <string name="title_activity_main">Stellar Frontier</string>
+    <string name="package_name">de.lauri.stellarfrontier</string>
+    <string name="custom_url_scheme">de.lauri.stellarfrontier</string>
+</resources>

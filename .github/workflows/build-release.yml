@@ -1,0 +1,74 @@
+name: Build & Release (Windows, Linux, Android)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          cd desktop
+          pip install -r requirements.txt
+          pytest -v
+          pwsh -File build_windows.ps1
+          .\dist\Stellar_Frontier.exe --smoke-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stellar_Frontier-Windows
+          path: desktop/dist/Stellar_Frontier.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update && sudo apt-get install -y libsdl2-mixer-2.0-0 speech-dispatcher
+          cd desktop
+          pip install -r requirements.txt
+          pytest -v
+          chmod +x build_linux.sh
+          ./build_linux.sh
+          ./dist/Stellar_Frontier_Linux --smoke-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stellar_Frontier-Linux
+          path: desktop/dist/Stellar_Frontier_Linux
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - run: |
+          cd android_app
+          npm ci || npm install
+          npm test
+          if [ ! -d android ]; then npx cap add android; fi
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stellar_Frontier-Android-APK
+          path: android_app/android/app/build/outputs/apk/debug/*.apk

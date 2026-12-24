@@ -1,0 +1,8 @@
+{
+  "appId": "de.lauri.stellarfrontier",
+  "appName": "Stellar Frontier",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

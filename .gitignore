@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+desktop/build/
+desktop/dist/
+android_app/node_modules/
+android_app/android/.gradle/
+android_app/android/build/
+android_app/android/app/build/
