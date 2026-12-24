@@ -10,6 +10,7 @@ import pygame
 from core import __version__
 from core.audio import SpaceAudioEngine
 from core.galaxy_engine import (
+    ACHIEVEMENTS,
     COMMODITIES,
     SHIPS,
     STATION_DEFS,
@@ -110,16 +111,27 @@ class StellarFrontierApp:
             missing_fuel, fcost = e.refuel_cost()
             rcost = e.repair_cost()
             active_m = sum(1 for m in e.missions if m.active)
+            ch = e.current_story()
+            story_lbl = (
+                t("dock_story", self.lang, title=ch.title_de if self.lang == "de" else ch.title_en)
+                if ch
+                else t("dock_story_done", self.lang)
+            )
             items = [
+                ("story", story_lbl),
+                ("scan", t("dock_scan_done", self.lang) if s.scanned else t("dock_scan", self.lang)),
                 ("market", t("dock_market", self.lang)),
                 ("nav", t("dock_nav", self.lang)),
                 ("missions", t("dock_missions", self.lang, count=len(e.missions), active=active_m)),
                 ("shipyard", t("dock_shipyard", self.lang, ship=e.ship.name)),
+                ("crew", t("dock_crew", self.lang, count=len(e.crew))),
                 ("empire", t("dock_empire", self.lang, stations=len(e.stations))),
+                ("rivals", t("dock_rivals", self.lang, ach=len(e.achievements))),
             ]
             if s.has_gas_giant:
                 items.append(("scoop", t("dock_scoop", self.lang)))
             items.extend([
+                ("missile", t("dock_missile", self.lang, count=e.missiles, max=e.max_missiles)),
                 ("refuel", t("dock_refuel", self.lang, cost=fcost, amount=missing_fuel)),
                 ("repair", t("dock_repair", self.lang, cost=rcost, hull=e.hull, max_hull=e.max_hull)),
                 ("cycle", t("dock_cycle", self.lang)),
@@ -127,6 +139,21 @@ class StellarFrontierApp:
                 ("save", t("dock_save", self.lang)),
                 ("title", t("dock_title", self.lang)),
             ])
+            return items
+
+        if self.screen_name == "crew":
+            items = []
+            for i, o in enumerate(e.crew):
+                items.append((
+                    f"dismiss:{i}",
+                    t("crew_owned_item", self.lang, name=o.name, role=t(f"role_{o.role}", self.lang), lvl=o.level, salary=o.salary),
+                ))
+            for o in e.available_officers():
+                items.append((
+                    f"hire:{o.id}",
+                    t("crew_hire_item", self.lang, name=o.name, role=t(f"role_{o.role}", self.lang), cost=o.hire_cost, salary=o.salary),
+                ))
+            items.append(("back", t("back", self.lang)))
             return items
 
         if self.screen_name == "market":
@@ -303,9 +330,28 @@ class StellarFrontierApp:
         elif name == "empire":
             hdr = t("empire_header", self.lang, stations=len(e.stations), income=e.total_empire_income())
             self._say(f"{hdr} {first}")
+        elif name == "crew":
+            hdr = t("crew_header", self.lang, count=len(e.crew), salary=e.total_crew_salary())
+            self._say(f"{hdr} {first}")
+        elif name == "scan" and e.deep_scan:
+            self.audio.play("sonar_ping", pan=e.deep_scan.target_angle)
+            self._say(t("scan_intro", self.lang, left=e.deep_scan.scans_left))
+        elif name == "encounter" and e.encounter:
+            enc = e.encounter
+            self.audio.play("alert", volume=0.8)
+            self._say(
+                t(
+                    "enc_prompt",
+                    self.lang,
+                    title=enc.title_de if self.lang == "de" else enc.title_en,
+                    desc=enc.desc_de if self.lang == "de" else enc.desc_en,
+                    opt_a=enc.opt_a_de if self.lang == "de" else enc.opt_a_en,
+                    opt_b=enc.opt_b_de if self.lang == "de" else enc.opt_b_en,
+                )
+            )
         elif name == "combat" and e.combat:
             self.audio.play("alert", volume=0.95)
-            self._say(t("combat_intro", self.lang, enemy=e.combat.enemy_name, ehp=e.combat.enemy_hull))
+            self._say(t("combat_intro_v2", self.lang, enemy=e.combat.enemy_name, ehp=e.combat.enemy_hull, missiles=e.missiles))
 
     def _announce_cycle_report(self, info: dict) -> str:
         if info["raid_status"] == "blocked":
@@ -342,7 +388,62 @@ class StellarFrontierApp:
 
         if self.screen_name == "tutorial":
             if key in (pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_SPACE):
-                self._enter_screen("title")
+                self._enter_screen("dock" if self.engine.cycle > 0 and self.last_msg.startswith(("GalNet", "Story", "Kapitel", "Chapter")) else "title")
+            return
+
+        if self.screen_name == "story_view":
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
+                ok, k, d = self.engine.try_advance_story()
+                if k == "story_boss_launch":
+                    self._enter_screen("combat")
+                elif ok:
+                    self.audio.play("fanfare")
+                    self._enter_screen("dock", intro_override=t(k, self.lang, reward=d["reward"]))
+                else:
+                    self.audio.play("ui_boundary")
+                    self._say(t(k, self.lang, **d))
+            elif key == pygame.K_ESCAPE:
+                self._enter_screen("dock")
+            return
+
+        if self.screen_name == "scan" and self.engine.deep_scan:
+            if key == pygame.K_ESCAPE:
+                self.engine.deep_scan = None
+                self._enter_screen("dock")
+            elif key == pygame.K_LEFT:
+                diff, locked = self.engine.deep_scan_steer(-0.18)
+                self.audio.play("sonar_lock" if locked else "sonar_ping", pan=max(-1.0, min(1.0, diff * 1.4)))
+                if locked:
+                    self._say(t("combat_lock", self.lang))
+            elif key == pygame.K_RIGHT:
+                diff, locked = self.engine.deep_scan_steer(0.18)
+                self.audio.play("sonar_lock" if locked else "sonar_ping", pan=max(-1.0, min(1.0, diff * 1.4)))
+                if locked:
+                    self._say(t("combat_lock", self.lang))
+            elif key in (pygame.K_SPACE, pygame.K_RETURN):
+                ok, k, d = self.engine.deep_scan_lock()
+                if ok:
+                    self.audio.play("fanfare")
+                    self._enter_screen("dock", intro_override=t(k, self.lang, **d))
+                elif k == "scan_lost":
+                    self.audio.play("ui_boundary")
+                    self._enter_screen("dock", intro_override=t(k, self.lang))
+                else:
+                    self.audio.play("ui_boundary")
+                    self._say(t(k, self.lang, left=d["left"], dir=t(f"scan_dir_{d['dir']}", self.lang)))
+            return
+
+        if self.screen_name == "encounter" and self.engine.encounter:
+            if key in (pygame.K_RETURN, pygame.K_SPACE):
+                _, k, d = self.engine.resolve_encounter(True)
+                if k == "enc_distress_trap":
+                    self._enter_screen("combat")
+                else:
+                    self.audio.play("fanfare" if "ok" in k else "hit_player")
+                    self._enter_screen("dock", intro_override=t(k, self.lang, **d))
+            elif key == pygame.K_ESCAPE:
+                _, k, d = self.engine.resolve_encounter(False)
+                self._enter_screen("dock", intro_override=t(k, self.lang, **d))
             return
 
         if self.screen_name == "combat":
@@ -473,9 +574,58 @@ class StellarFrontierApp:
             return
 
         if self.screen_name == "dock":
-            if action in ("market", "nav", "missions", "shipyard", "empire"):
+            if action in ("market", "nav", "missions", "shipyard", "empire", "crew"):
                 self.audio.play("ui_select")
                 self._enter_screen(action)
+            elif action == "story":
+                ch = e.current_story()
+                if not ch:
+                    self._say(t("story_all_done", self.lang))
+                else:
+                    self.screen_name = "story_view"
+                    self.audio.play("ui_select")
+                    self._say(
+                        t(
+                            "story_header",
+                            self.lang,
+                            title=ch.title_de if self.lang == "de" else ch.title_en,
+                            brief=ch.brief_de if self.lang == "de" else ch.brief_en,
+                        )
+                    )
+            elif action == "scan":
+                ok, k, _ = e.start_deep_scan()
+                if ok:
+                    self._enter_screen("scan")
+                else:
+                    self.audio.play("ui_boundary")
+                    self._say(t(k, self.lang))
+            elif action == "rivals":
+                all_w = sorted([e.net_worth] + [r.net_worth for r in e.rivals], reverse=True)
+                rank = all_w.index(e.net_worth) + 1
+                riv_str = ", ".join(f"{r.name} ({r.net_worth} Cr)" for r in e.rivals)
+                ach_names = [
+                    (nde if self.lang == "de" else nen)
+                    for aid, nde, nen, _ in ACHIEVEMENTS
+                    if aid in e.achievements
+                ]
+                news = e.galnet_news_de if self.lang == "de" else e.galnet_news_en
+                self.screen_name = "tutorial"
+                self._say(
+                    t(
+                        "rivals_summary",
+                        self.lang,
+                        news=news,
+                        worth=e.net_worth,
+                        rank=rank,
+                        rivals=riv_str,
+                        ach=len(e.achievements),
+                        ach_list=", ".join(ach_names) if ach_names else "-",
+                    )
+                )
+            elif action == "missile":
+                ok, k, d = e.buy_missile()
+                self.audio.play("trade_buy" if ok else "ui_boundary")
+                self._say(t(k, self.lang, **d))
             elif action == "scoop":
                 ok, k, d = e.scoop_fuel()
                 self.audio.play("scoop" if ok else "ui_boundary")
@@ -519,11 +669,28 @@ class StellarFrontierApp:
             elif k == "jump_pirate":
                 self.audio.play("warp")
                 self._enter_screen("combat")
+            elif k == "jump_encounter":
+                self.audio.play("warp")
+                self._enter_screen("encounter")
             else:
                 self.audio.play("warp")
                 msg = t(k, self.lang, system=d["system"], cycle=d["cycle"])
                 rep = self._announce_cycle_report(d["cycle_info"])
                 self._enter_screen("dock", intro_override=f"{msg} {rep}")
+            return
+
+        if self.screen_name == "crew":
+            if action.startswith("hire:"):
+                ok, k, d = e.hire_officer(action.split(":")[1])
+                self.audio.play("fanfare" if ok else "ui_boundary")
+                if ok:
+                    self._say(t(k, self.lang, name=d["name"], role=t(f"role_{d['role']}", self.lang)))
+                else:
+                    self._say(t(k, self.lang, **d))
+            elif action.startswith("dismiss:"):
+                ok, k, d = e.dismiss_officer(int(action.split(":")[1]))
+                self.audio.play("ui_select" if ok else "ui_boundary")
+                self._say(t(k, self.lang, **d))
             return
 
         if self.screen_name == "missions" and action.startswith("m:"):
@@ -603,6 +770,30 @@ class StellarFrontierApp:
                 self._say(t("combat_hit", self.lang, ehp=d["ehp"]))
             else:
                 self._say(t("combat_miss", self.lang))
+        elif key == pygame.K_f:
+            res, d = e.combat_fire_missile()
+            if res == "combat_win":
+                self.audio.play("missile")
+                self.audio.play("explosion")
+                self._enter_screen("dock", intro_override=t("combat_win", self.lang, reward=d["reward"]))
+            elif res == "combat_missile_hit":
+                self.audio.play("missile")
+                self._say(t(res, self.lang, **d))
+            else:
+                self.audio.play("ui_boundary")
+                self._say(t(res, self.lang))
+        elif key == pygame.K_1:
+            e.combat_set_power("weapons")
+            self.audio.play("power_shift")
+            self._say(t("combat_power", self.lang, mode=t("pwr_weapons", self.lang)))
+        elif key == pygame.K_2:
+            e.combat_set_power("shields")
+            self.audio.play("power_shift")
+            self._say(t("combat_power", self.lang, mode=t("pwr_shields", self.lang)))
+        elif key == pygame.K_3:
+            e.combat_set_power("engines")
+            self.audio.play("power_shift")
+            self._say(t("combat_power", self.lang, mode=t("pwr_engines", self.lang)))
         elif key == pygame.K_e:
             ok, k, d = e.combat_shield_boost()
             self.audio.play("shield_boost" if ok else "ui_boundary")

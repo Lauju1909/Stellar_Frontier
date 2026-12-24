@@ -57,3 +57,14 @@ const upd = require('./www/updater.js');
 assert(upd.isNewer('1.0.1', '1.0.0') === true);
 assert(upd.isNewer('1.0.0', '1.0.0') === false);
 assert(upd.extractApkAsset({ assets: [{ name: 'test.apk', browser_download_url: 'https://ex/a.apk' }] }) === 'https://ex/a.apk');
+
+// v1.1 Story, Deep Scan, Crew, Missiles
+const g3 = new GalaxyEngine(() => 0.4);
+g3.credits = 15000;
+assert(g3.hireOfficer("nav_kira").ok);
+assert(g3.buyMissile().ok);
+assert(g3.jumpTo("lave", false).ok);
+assert(g3.runDeepScan().ok);
+assert(g3.advanceStory().ok);
+assert.strictEqual(g3.storyStep, 1);
+console.log("STELLAR FRONTIER v1.1.0 ANDROID EXPANSION TESTS PASSED!");

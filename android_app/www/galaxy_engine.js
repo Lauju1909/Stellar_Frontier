@@ -32,6 +32,23 @@
 
   const UPGRADE_KEYS = ["drive", "shields", "lasers", "cargo", "scoop", "radar"];
 
+  const OFFICERS = [
+    { id: "nav_kira", name: "Kira Vance", role: "Navigator (+Range, -Fuel)", cost: 1200, salary: 65, kind: "navigator" },
+    { id: "gun_marcus", name: "Marcus Cole", role: "Gunner (+Laser, +Lock)", cost: 1500, salary: 80, kind: "gunner" },
+    { id: "trd_lena", name: "Elena Rostova", role: "Quartermaster (+Trade)", cost: 1400, salary: 75, kind: "trader" },
+    { id: "eng_tomas", name: "Tomas Lindqvist", role: "Engineer (Auto-Repair)", cost: 1600, salary: 85, kind: "engineer" },
+    { id: "flt_zara", name: "Admiral Zara", role: "Fleet Ops (+Station Income)", cost: 2600, salary: 120, kind: "fleet" },
+  ];
+
+  const STORY_CHAPTERS = [
+    { target: "lave", kind: "visit_scan", reward: 1200, titleDe: "Kapitel 1: Signal von Lave", titleEn: "Chapter 1: Signal at Lave", briefDe: "Fliege nach Lave Crossroads und scanne die Tiefenraum-Anomalie!", briefEn: "Jump to Lave Crossroads and scan the deep-space anomaly!" },
+    { target: "vega", kind: "deliver_chips", reward: 2400, titleDe: "Kapitel 2: Mikrochips für Vega Hub", titleEn: "Chapter 2: Microchips for Vega Hub", briefDe: "Liefere 3 Mikrochips auf Vega Hub ab!", briefEn: "Deliver 3 Microchips to Vega Hub!" },
+    { target: "freeport", kind: "defeat_boss", reward: 4000, titleDe: "Kapitel 3: Korsaren-Königin Vex", titleEn: "Chapter 3: Corsair Queen Vex", briefDe: "Fliege nach Freeport Omega und besiege Flaggschiff Vex!", briefEn: "Travel to Freeport Omega and defeat flagship Vex!" },
+    { target: "helios", kind: "build_station", reward: 3500, titleDe: "Kapitel 4: Eigener Brückenkopf", titleEn: "Chapter 4: Forward Base", briefDe: "Baue mindestens 1 eigene Raumstation!", briefEn: "Build at least 1 space station!" },
+    { target: "nebula", kind: "visit_scan", reward: 6000, titleDe: "Kapitel 5: Relikt im Nebel", titleEn: "Chapter 5: Relic in the Nebula", briefDe: "Fliege nach Nebula Outpost und scanne die Anomalie!", briefEn: "Jump to Nebula Outpost and scan the anomaly!" },
+    { target: "void", kind: "final_boss", reward: 15000, titleDe: "Kapitel 6: Void Leviathan", titleEn: "Chapter 6: Void Leviathan", briefDe: "Besiege den Void Leviathan in Void's Edge!", briefEn: "Defeat the Void Leviathan at Void's Edge!" },
+  ];
+
   const SYSTEMS_SEED = [
     { id: "sol", name: "Sol Prime", x: 0, y: 0, faction: "fed", sec: 0.95, econ: "hightech", gas: true },
     { id: "alpha", name: "Alpha Centauri", x: 6, y: 4, faction: "fed", sec: 0.9, econ: "agri", gas: false },
@@ -59,10 +76,18 @@
 
     newGame() {
       this.cycle = 1;
-      this.credits = 1500;
+      this.credits = 1800;
       this.systemId = "sol";
       this.shipId = "scout";
       this.upgrades = { drive: 1, shields: 1, lasers: 1, cargo: 1, scoop: 1, radar: 1 };
+      this.crew = [];
+      this.missiles = 2;
+      this.storyStep = 0;
+      this.rivals = [
+        { name: "Helios Logistics", worth: 12000, rate: 1.04 },
+        { name: "Vanguard Mining", worth: 22000, rate: 1.045 },
+        { name: "Obsidian Syndicate", worth: 45000, rate: 1.05 },
+      ];
       this.hull = this.maxHull;
       this.shields = this.maxShields;
       this.fuel = this.maxFuel;
@@ -73,7 +98,7 @@
       this.missions = [];
       this.combat = null;
       this.systems = {};
-      SYSTEMS_SEED.forEach((s) => (this.systems[s.id] = Object.assign({ event: "none" }, s)));
+      SYSTEMS_SEED.forEach((s) => (this.systems[s.id] = Object.assign({ event: "none", scanned: false }, s)));
       this.prices = {};
       this.stock = {};
       this._refreshMarkets();
@@ -86,8 +111,87 @@
     get maxShields() { return this.ship.shields + (this.upgrades.shields - 1) * 35; }
     get maxFuel() { return this.ship.fuel + (this.upgrades.drive - 1) * 15; }
     get maxCargo() { return this.ship.cargo + (this.upgrades.cargo - 1) * 8; }
-    get jumpRange() { return this.ship.range + (this.upgrades.drive - 1) * 5; }
-    get laserPower() { return this.ship.laser + (this.upgrades.lasers - 1) * 10; }
+    get jumpRange() { return this.ship.range + (this.upgrades.drive - 1) * 5 + (this.crew.some((o) => o.kind === "navigator") ? 4 : 0); }
+    get laserPower() { return Math.round((this.ship.laser + (this.upgrades.lasers - 1) * 10) * (this.crew.some((o) => o.kind === "gunner") ? 1.25 : 1)); }
+    get maxMissiles() { return 4 + Math.floor(this.ship.hull / 40); }
+    get netWorth() { return this.credits + this.ship.price + this.stations.reduce((s, st) => s + (STATIONS.find((d) => d.id === st.stationId)?.cost || 0), 0); }
+
+    hireOfficer(id) {
+      if (this.crew.length >= 3) return { ok: false, key: "crewFull" };
+      const proto = OFFICERS.find((o) => o.id === id);
+      if (!proto || this.crew.some((o) => o.id === id)) return { ok: false, key: "crewFull" };
+      if (this.credits < proto.cost) return { ok: false, key: "errCredits", data: { need: proto.cost } };
+      this.credits -= proto.cost;
+      this.crew.push(Object.assign({}, proto));
+      return { ok: true, key: "crewHired", data: { name: proto.name } };
+    }
+
+    dismissOfficer(idx) {
+      const removed = this.crew.splice(idx, 1)[0];
+      return { ok: true, key: "crewDismissed", data: { name: removed ? removed.name : "" } };
+    }
+
+    buyMissile() {
+      if (this.missiles >= this.maxMissiles) return { ok: false, key: "missileFull" };
+      if (this.credits < 180) return { ok: false, key: "errCredits", data: { need: 180 } };
+      this.credits -= 180;
+      this.missiles += 1;
+      return { ok: true, key: "missileBought", data: { count: this.missiles, max: this.maxMissiles } };
+    }
+
+    runDeepScan() {
+      if (this.currentSystem.scanned) return { ok: false, key: "scanDone" };
+      this.currentSystem.scanned = true;
+      const credits = 500 + Math.floor(this.rng() * 1100);
+      this.credits += credits;
+      return { ok: true, key: "scanFound", data: { credits } };
+    }
+
+    currentStory() { return STORY_CHAPTERS[this.storyStep] || null; }
+
+    advanceStory() {
+      const ch = this.currentStory();
+      if (!ch) return { ok: false, key: "storyDone" };
+      if (ch.kind === "visit_scan" && this.systemId === ch.target && this.currentSystem.scanned) {
+        this.credits += ch.reward; this.storyStep++; return { ok: true, key: "storyProgress", data: { reward: ch.reward } };
+      }
+      if (ch.kind === "deliver_chips" && this.systemId === ch.target && (this.cargo.chips || 0) >= 3) {
+        this.cargo.chips -= 3; this.credits += ch.reward; this.storyStep++; return { ok: true, key: "storyProgress", data: { reward: ch.reward } };
+      }
+      if (ch.kind === "build_station" && this.stations.length >= 1) {
+        this.credits += ch.reward; this.storyStep++; return { ok: true, key: "storyProgress", data: { reward: ch.reward } };
+      }
+      if ((ch.kind === "defeat_boss" || ch.kind === "final_boss") && this.systemId === ch.target) {
+        this.combat = {
+          enemyName: ch.kind === "defeat_boss" ? "Corsair Queen Vex" : "Void Leviathan",
+          enemyHull: ch.kind === "defeat_boss" ? 130 : 220,
+          enemyMaxHull: ch.kind === "defeat_boss" ? 130 : 220,
+          angle: 0.7, vel: -0.35, attackTimer: 2.5, reward: ch.reward, bountyId: null, storyBoss: true, targetSysId: this.systemId,
+        };
+        return { ok: true, key: "jumpPirate", data: { system: this.currentSystem.name, enemy: this.combat.enemyName } };
+      }
+      return { ok: false, key: "storyNotReady", data: { target: this.systems[ch.target].name } };
+    }
+
+    combatFireMissile() {
+      if (!this.combat) return { key: "none" };
+      if (this.missiles <= 0) return { key: "noMissiles", data: {} };
+      this.missiles -= 1;
+      const dmg = 55 + this.upgrades.lasers * 12;
+      this.combat.enemyHull = Math.max(0, this.combat.enemyHull - dmg);
+      if (this.combat.enemyHull <= 0) {
+        const reward = this.combat.reward;
+        const isStory = this.combat.storyBoss;
+        this.credits += reward;
+        this.systemId = this.combat.targetSysId;
+        this.combat = null;
+        this.shields = this.maxShields;
+        if (isStory && this.storyStep < STORY_CHAPTERS.length) this.storyStep++;
+        this._generateMissions();
+        return { key: "combatWin", data: { reward } };
+      }
+      return { key: "missileHit", data: { ehp: this.combat.enemyHull } };
+    }
     get cargoUsed() { return Object.values(this.cargo).reduce((a, b) => a + b, 0); }
 
     distance(aId, bId) {
@@ -291,8 +395,12 @@
 
     advanceCycle() {
       this.cycle += 1;
-      const income = this.totalEmpireIncome();
-      this.credits += income;
+      const fleetMult = this.crew.some((o) => o.kind === "fleet") ? 1.25 : 1.0;
+      const income = Math.round(this.totalEmpireIncome() * fleetMult);
+      const salary = Math.min(this.credits + income, this.crew.reduce((s, o) => s + o.salary, 0));
+      this.credits += income - salary;
+      if (this.crew.some((o) => o.kind === "engineer")) this.hull = Math.min(this.maxHull, this.hull + 12);
+      this.rivals.forEach((r) => (r.worth = Math.round(r.worth * r.rate + 250)));
       this._refreshMarkets();
       return { cycle: this.cycle, income };
     }
@@ -436,18 +544,24 @@
     toJSON() {
       return {
         cycle: this.cycle, credits: this.credits, systemId: this.systemId, shipId: this.shipId,
-        upgrades: this.upgrades, hull: this.hull, shields: this.shields, fuel: this.fuel,
+        upgrades: this.upgrades, hull: this.hull, shields: this.shields, fuel: this.fuel, missiles: this.missiles,
         cargo: this.cargo, reputation: this.reputation, stations: this.stations, missions: this.missions,
+        crew: this.crew, storyStep: this.storyStep, rivals: this.rivals,
+        scanned: Object.values(this.systems).filter((s) => s.scanned).map((s) => s.id),
       };
     }
 
     loadJSON(data) {
       if (!data) return false;
       this.cycle = data.cycle || 1;
-      this.credits = data.credits ?? 1500;
+      this.credits = data.credits ?? 1800;
       this.systemId = data.systemId || "sol";
       this.shipId = data.shipId || "scout";
       this.upgrades = Object.assign({ drive: 1, shields: 1, lasers: 1, cargo: 1, scoop: 1, radar: 1 }, data.upgrades || {});
+      this.crew = Array.isArray(data.crew) ? data.crew : [];
+      this.missiles = data.missiles ?? 2;
+      this.storyStep = data.storyStep ?? 0;
+      if (Array.isArray(data.rivals)) this.rivals = data.rivals;
       this.hull = data.hull ?? this.maxHull;
       this.shields = data.shields ?? this.maxShields;
       this.fuel = data.fuel ?? this.maxFuel;
@@ -455,13 +569,15 @@
       this.reputation = Object.assign(this.reputation, data.reputation || {});
       this.stations = Array.isArray(data.stations) ? data.stations : [];
       this.missions = Array.isArray(data.missions) ? data.missions : [];
+      const sc = new Set(data.scanned || []);
+      Object.values(this.systems).forEach((s) => (s.scanned = sc.has(s.id)));
       this.combat = null;
       this._refreshMarkets();
       return true;
     }
   }
 
-  const api = { COMMODITIES, SHIPS, STATIONS, UPGRADE_KEYS, GalaxyEngine };
+  const api = { COMMODITIES, SHIPS, STATIONS, UPGRADE_KEYS, OFFICERS, STORY_CHAPTERS, GalaxyEngine };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SF_ENGINE = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,7 +1,7 @@
 /* Stellar Frontier - Android TalkBack-Optimized Controller */
 (function () {
   const { t } = window.SF_I18N;
-  const { COMMODITIES, SHIPS, STATIONS, UPGRADE_KEYS, GalaxyEngine } = window.SF_ENGINE;
+  const { COMMODITIES, SHIPS, STATIONS, UPGRADE_KEYS, OFFICERS, GalaxyEngine } = window.SF_ENGINE;
   const SAVE_KEY = "stellar_frontier_save_v1";
 
   let lang = "de";
@@ -81,7 +81,7 @@
     document.getElementById("btn-status").setAttribute("aria-label", t("btnStatus", lang));
     document.getElementById("btn-update").setAttribute("aria-label", t("btnUpdate", lang));
 
-    const map = { cockpit: "tabCockpit", market: "tabMarket", nav: "tabNav", missions: "tabMissions", shipyard: "tabShipyard", empire: "tabEmpire" };
+    const map = { cockpit: "tabCockpit", story: "tabStory", market: "tabMarket", nav: "tabNav", missions: "tabMissions", shipyard: "tabShipyard", crew: "tabCrew", empire: "tabEmpire" };
     for (const [k, tk] of Object.entries(map)) {
       const btn = document.getElementById("tab-" + k);
       btn.textContent = t(tk, lang);
@@ -92,6 +92,7 @@
 
     document.getElementById("btn-steer-l").textContent = t("btnSteerL", lang);
     document.getElementById("btn-fire").textContent = t("btnFire", lang);
+    document.getElementById("btn-missile").textContent = t("btnMissile", lang, { count: engine.missiles });
     document.getElementById("btn-steer-r").textContent = t("btnSteerR", lang);
     document.getElementById("btn-shield").textContent = t("btnShield", lang);
     document.getElementById("btn-warp").textContent = t("btnWarp", lang);
@@ -205,6 +206,7 @@
       const refCost = (engine.maxFuel - engine.fuel) * 4;
       const repCost = (engine.maxHull - engine.hull) * 6;
       const btns = [
+        { label: t("btnBuyMissile", lang, { count: engine.missiles, max: engine.maxMissiles }), onClick: () => { const r = engine.buyMissile(); tone(r.ok ? 720 : 180, 110); say(t(r.key, lang, r.data)); saveState(); render(); } },
         { label: t("btnRefuel", lang, { cost: refCost }), cls: "primary", onClick: () => { const r = engine.refuel(); tone(r.ok ? 660 : 180, 120); say(t(r.key, lang, r.data)); saveState(); render(); } },
         { label: t("btnRepair", lang, { cost: repCost }), onClick: () => { const r = engine.repair(); tone(r.ok ? 660 : 180, 120); say(t(r.key, lang, r.data)); saveState(); render(); } },
         { label: t("btnCycle", lang), cls: "ok", onClick: () => { const c = engine.advanceCycle(); tone(880, 180, "sine", 0, 0.28, 1320); say(t("cycleDone", lang, c)); saveState(); render(); } },
@@ -217,6 +219,31 @@
         { label: t("btnSave", lang), onClick: () => { saveState(); tone(880, 90); say(t("saved", lang)); } },
         { label: t("btnNew", lang), onClick: () => { engine.newGame(); saveState(); tone(520, 150, "sine", 0, 0.25, 880); say(t("newGameOk", lang)); render(); } },
       ]));
+    } else if (activeTab === "story") {
+      const ch = engine.currentStory();
+      if (ch) {
+        main.appendChild(makeCard(lang === "de" ? ch.titleDe : ch.titleEn, lang === "de" ? ch.briefDe : ch.briefEn, [
+          { label: t("btnStoryAction", lang), cls: "ok", onClick: () => { const r = engine.advanceStory(); tone(r.ok ? 880 : 180, 180); say(t(r.key, lang, r.data)); saveState(); render(); } },
+        ]));
+      } else {
+        main.appendChild(makeCard(t("tabStory", lang), t("storyDone", lang), []));
+      }
+      main.appendChild(makeCard(`${sys.name} — Scanner`, sys.scanned ? t("scanDone", lang) : "Anomaly detected", sys.scanned ? [] : [
+        { label: t("btnDeepScan", lang), cls: "primary", onClick: () => { const r = engine.runDeepScan(); tone(r.ok ? 1180 : 180, 220); say(t(r.key, lang, r.data)); saveState(); render(); } },
+      ]));
+      const rivText = engine.rivals.map((r) => `${r.name}: ${r.worth} Cr`).join(" • ");
+      main.appendChild(makeCard(`Net Worth: ${engine.netWorth} Cr`, rivText, []));
+    } else if (activeTab === "crew") {
+      engine.crew.forEach((o, idx) => {
+        main.appendChild(makeCard(`[AN BORD] ${o.name}`, `${o.role} • ${o.salary} Cr/cycle`, [
+          { label: t("btnDismiss", lang), onClick: () => { const r = engine.dismissOfficer(idx); say(t(r.key, lang, r.data)); saveState(); render(); } },
+        ]));
+      });
+      OFFICERS.filter((o) => !engine.crew.some((c) => c.id === o.id)).forEach((o) => {
+        main.appendChild(makeCard(o.name, `${o.role} • ${o.salary} Cr/cycle`, [
+          { label: t("btnHire", lang, { cost: o.cost }), cls: "primary", onClick: () => { const r = engine.hireOfficer(o.id); tone(r.ok ? 880 : 180, 140); say(t(r.key, lang, r.data)); saveState(); render(); } },
+        ]));
+      });
     } else if (activeTab === "market") {
       main.appendChild(makeCard(t("tabMarket", lang), sys.name, [
         { label: t("btnRoute", lang), cls: "primary", onClick: () => {
@@ -322,7 +349,7 @@
     }
   }
 
-  ["cockpit", "market", "nav", "missions", "shipyard", "empire"].forEach((tab) => {
+  ["cockpit", "story", "market", "nav", "missions", "shipyard", "crew", "empire"].forEach((tab) => {
     document.getElementById("tab-" + tab).addEventListener("click", () => {
       activeTab = tab;
       tone(720, 45);
@@ -381,6 +408,13 @@
   document.getElementById("btn-fire").addEventListener("click", () => {
     tone(1420, 140, "sawtooth", engine.combat ? engine.combat.angle : 0, 0.28, 260);
     const r = engine.combatFire();
+    if (r.key !== "none") say(t(r.key, lang, r.data));
+    saveState();
+    render();
+  });
+  document.getElementById("btn-missile").addEventListener("click", () => {
+    tone(420, 260, "sawtooth", 0, 0.32, 130);
+    const r = engine.combatFireMissile();
     if (r.key !== "none") say(t(r.key, lang, r.data));
     saveState();
     render();

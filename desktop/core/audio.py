@@ -93,6 +93,11 @@ class SpaceAudioEngine:
             "scoop": self._synth(0.45, 180, 420, "triangle", 0.24, noise=0.30),
             "empire_coin": self._synth(0.22, 784, 1568, "sine", 0.28),
             "alert": self._synth(0.32, 620, 310, "square", 0.28),
+            "missile": self._synth(0.34, 420, 140, "saw", 0.30, noise=0.55),
+            "sonar_ping": self._synth(0.18, 1180, 1080, "sine", 0.28),
+            "sonar_lock": self._synth(0.22, 1320, 1980, "sine", 0.32),
+            "fanfare": self._synth(0.45, 523.25, 1046.5, "triangle", 0.30),
+            "power_shift": self._synth(0.12, 320, 640, "triangle", 0.24),
         }
 
     def play(self, key: str, pan: float = 0.0, volume: float = 0.9) -> None:
