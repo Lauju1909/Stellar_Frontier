@@ -1,6 +1,6 @@
 /* GitHub Releases Auto-Updater for Stellar Frontier (Android) */
 (function (root) {
-  const CURRENT_APP_VERSION = "1.1.0";
+  const CURRENT_APP_VERSION = "1.1.1";
   const REPO_SLUG = "Lauju1909/Stellar_Frontier";
 
   function parseVersion(v) {
