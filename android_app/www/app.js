@@ -79,6 +79,7 @@
     document.getElementById("btn-lang").setAttribute("aria-label", t("btnLang", lang));
     document.getElementById("btn-stereo").setAttribute("aria-label", t("btnStereo", lang));
     document.getElementById("btn-status").setAttribute("aria-label", t("btnStatus", lang));
+    document.getElementById("btn-update").setAttribute("aria-label", t("btnUpdate", lang));
 
     const map = { cockpit: "tabCockpit", market: "tabMarket", nav: "tabNav", missions: "tabMissions", shipyard: "tabShipyard", empire: "tabEmpire" };
     for (const [k, tk] of Object.entries(map)) {
@@ -344,6 +345,25 @@
     tone(880, 260, "sine", -1, 0.3);
     setTimeout(() => tone(1320, 260, "sine", 0, 0.3, 1760), 700);
     setTimeout(() => tone(880, 260, "sine", 1, 0.3), 1400);
+  });
+  document.getElementById("btn-update").addEventListener("click", async () => {
+    tone(720, 60);
+    say(t("updChecking", lang));
+    const res = await window.APP_UPDATER.checkForUpdate();
+    if (res.error) {
+      say(t("updError", lang));
+    } else if (res.updateAvailable) {
+      const msg = t("updAvailable", lang, { version: res.version });
+      say(msg);
+      const main = document.getElementById("panel-main");
+      if (main) {
+        main.prepend(makeCard(`Update v${res.version}`, msg, [
+          { label: "APK Download", cls: "ok", onClick: () => window.open(res.downloadUrl, "_blank") },
+        ]));
+      }
+    } else {
+      say(t("updUpToDate", lang, { version: window.APP_UPDATER.CURRENT_APP_VERSION }));
+    }
   });
 
   document.getElementById("btn-steer-l").addEventListener("click", () => {

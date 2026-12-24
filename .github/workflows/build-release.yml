@@ -1,4 +1,4 @@
-name: Build & Release (Windows, Linux, Android)
+name: Auto Build & Release (Windows, Linux, Android)
 
 on:
   push:
@@ -10,48 +10,144 @@ permissions:
   contents: write
 
 jobs:
+  prepare:
+    name: Auto-Bump Version & Tag
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check skip condition
+        id: check
+        run: |
+          MSG=$(git log -1 --pretty=%B)
+          if echo "$MSG" | grep -qE "\[skip ci\]|chore\(release\):"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compute & Bump Version (Collision-Safe)
+        id: bump
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          git fetch --tags origin --force || true
+          CUR_VER=$(jq -r '.version' version.json)
+          CUR_CODE=$(jq -r '.versionCode' version.json)
+
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            NEW_VER="${GITHUB_REF#refs/tags/v}"
+            NEW_CODE="$CUR_CODE"
+          else
+            IFS='.' read -r MAJ MIN PAT <<< "$CUR_VER"
+            # First release uses version.json if tag doesn't exist yet; otherwise bumps patch
+            if git rev-parse "v${MAJ}.${MIN}.${PAT}" >/dev/null 2>&1; then
+              PAT=$((PAT + 1))
+              CUR_CODE=$((CUR_CODE + 1))
+              while git rev-parse "v${MAJ}.${MIN}.${PAT}" >/dev/null 2>&1; do
+                PAT=$((PAT + 1))
+                CUR_CODE=$((CUR_CODE + 1))
+              done
+            fi
+            NEW_VER="${MAJ}.${MIN}.${PAT}"
+            NEW_CODE="$CUR_CODE"
+
+            jq --arg v "$NEW_VER" --argjson c "$NEW_CODE" '.version = $v | .versionCode = $c' version.json > version.tmp.json && mv version.tmp.json version.json
+            sed -i -E "s/__version__ = \"[^\"]+\"/__version__ = \"$NEW_VER\"/" desktop/core/__init__.py
+            jq --arg v "$NEW_VER" '.version = $v' android_app/package.json > android_app/pkg.tmp.json && mv android_app/pkg.tmp.json android_app/package.json
+            sed -i -E "s/CURRENT_APP_VERSION = \"[^\"]+\"/CURRENT_APP_VERSION = \"$NEW_VER\"/" android_app/www/updater.js
+            if [ -f android_app/android/app/build.gradle ]; then
+              sed -i -E "s/versionCode [0-9]+/versionCode $NEW_CODE/" android_app/android/app/build.gradle
+              sed -i -E "s/versionName \"[^\"]+\"/versionName \"$NEW_VER\"/" android_app/android/app/build.gradle
+            fi
+
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add version.json desktop/core/__init__.py android_app/package.json android_app/www/updater.js android_app/android/app/build.gradle || true
+            git commit -m "chore(release): auto-bump version to v$NEW_VER [skip ci]" || true
+            git tag -f "v$NEW_VER"
+            git pull --rebase origin main || true
+            git push origin main
+            git push -f origin "v$NEW_VER"
+          fi
+
+          echo "version=$NEW_VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$NEW_VER" >> "$GITHUB_OUTPUT"
+
   build-windows:
+    needs: prepare
+    if: needs.prepare.outputs.skip == 'false'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: |
+      - name: Test & Build Windows EXE
+        shell: pwsh
+        run: |
           cd desktop
+          python -m pip install --upgrade pip
           pip install -r requirements.txt
           pytest -v
-          pwsh -File build_windows.ps1
-          .\dist\Stellar_Frontier.exe --smoke-test
+          $argsList = @('-m','PyInstaller','--noconfirm','--clean','--onefile','--windowed','--name','Stellar_Frontier_v${{ needs.prepare.outputs.version }}_Windows')
+          if (Test-Path 'assets') { $argsList += @('--add-data','assets;assets') }
+          foreach ($dll in @('prism.dll','Tolk.dll','nvdaControllerClient64.dll')) {
+            if (Test-Path $dll) { $argsList += @('--add-binary',"$dll;.") }
+          }
+          $argsList += 'main.py'
+          & python @argsList
+          .\dist\Stellar_Frontier_v${{ needs.prepare.outputs.version }}_Windows.exe --smoke-test
       - uses: actions/upload-artifact@v4
         with:
-          name: Stellar_Frontier-Windows
-          path: desktop/dist/Stellar_Frontier.exe
+          name: windows-bin
+          path: desktop/dist/*_Windows.exe
 
   build-linux:
+    needs: prepare
+    if: needs.prepare.outputs.skip == 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: |
+      - name: Test & Build Linux Binary
+        run: |
           sudo apt-get update && sudo apt-get install -y libsdl2-mixer-2.0-0 speech-dispatcher
           cd desktop
+          python3 -m pip install --upgrade pip
           pip install -r requirements.txt
           pytest -v
-          chmod +x build_linux.sh
-          ./build_linux.sh
-          ./dist/Stellar_Frontier_Linux --smoke-test
+          DATA_ARG=""
+          if [ -d assets ]; then DATA_ARG="--add-data assets:assets"; fi
+          python3 -m PyInstaller --noconfirm --clean --onefile \
+            --name "Stellar_Frontier_v${{ needs.prepare.outputs.version }}_Linux" \
+            $DATA_ARG main.py
+          chmod +x "dist/Stellar_Frontier_v${{ needs.prepare.outputs.version }}_Linux"
+          ./dist/Stellar_Frontier_v${{ needs.prepare.outputs.version }}_Linux --smoke-test
       - uses: actions/upload-artifact@v4
         with:
-          name: Stellar_Frontier-Linux
-          path: desktop/dist/Stellar_Frontier_Linux
+          name: linux-bin
+          path: desktop/dist/*_Linux
 
   build-android:
+    needs: prepare
+    if: needs.prepare.outputs.skip == 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -59,7 +155,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-      - run: |
+      - name: Test, Sync Capacitor & Build Signed Release APK
+        run: |
           cd android_app
           npm ci || npm install
           npm test
@@ -67,8 +164,80 @@ jobs:
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
+
+          APK_IN="app/build/outputs/apk/release/app-release-unsigned.apk"
+          [ -f "app/build/outputs/apk/release/app-release.apk" ] && APK_IN="app/build/outputs/apk/release/app-release.apk"
+          APK_OUT="app/build/outputs/apk/release/Stellar_Frontier_v${{ needs.prepare.outputs.version }}_Android.apk"
+
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          KS_PATH="release.keystore"
+          KS_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
+          [ -z "$KS_PASS" ] && KS_PASS="LauriAndroid2026!"
+          K_ALIAS="${{ secrets.KEY_ALIAS }}"
+          [ -z "$K_ALIAS" ] && K_ALIAS="releasekey"
+
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_B64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > "$KS_PATH"
+          else
+            keytool -genkeypair -v -keystore "$KS_PATH" -alias "$K_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KS_PASS" \
+              -dname "CN=Lauju1909, OU=AudioGames, O=Lauju, L=DE, ST=DE, C=DE"
+          fi
+
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$APK_IN" "$APK_OUT"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KS_PATH" \
+            --ks-key-alias "$K_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KS_PASS" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            "$APK_OUT"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "$APK_OUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: Stellar_Frontier-Android-APK
-          path: android_app/android/app/build/outputs/apk/debug/*.apk
+          name: android-apk
+          path: android_app/android/app/build/outputs/apk/release/*_Android.apk
+
+  publish-release:
+    needs: [prepare, build-windows, build-linux, build-android]
+    if: needs.prepare.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS & Release Notes
+        run: |
+          cd release-artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+          TAG="${{ needs.prepare.outputs.tag }}"
+          echo "## Stellar Frontier $TAG" > release_notes.md
+          echo "" >> release_notes.md
+          echo "### Enthaltene Plattform-Builds (Windows, Linux, Android):" >> release_notes.md
+          echo "- **Windows:** \`Stellar_Frontier_${TAG}_Windows.exe\` (inkl. Screenreader-DLLs & Auto-Updater)" >> release_notes.md
+          echo "- **Linux:** \`Stellar_Frontier_${TAG}_Linux\` (inkl. speech-dispatcher/espeak-ng & Auto-Updater)" >> release_notes.md
+          echo "- **Android:** \`Stellar_Frontier_${TAG}_Android.apk\` (Signiert V1+V2+V3, 100 % TalkBack-optimiert)" >> release_notes.md
+          echo "- **Prüfsummen:** \`SHA256SUMS.txt\`" >> release_notes.md
+          echo "" >> release_notes.md
+          echo "### Änderungen / Changes:" >> release_notes.md
+          git log -n 8 --pretty=format:"- %s" --no-merges | grep -vE "chore\(release\)|\[skip ci\]" >> release_notes.md || true
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: "Stellar Frontier ${{ needs.prepare.outputs.tag }}"
+          body_path: release_notes.md
+          files: release-artifacts/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

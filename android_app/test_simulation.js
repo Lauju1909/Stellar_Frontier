@@ -51,3 +51,9 @@ assert.strictEqual(g2.credits, g.credits);
 assert.strictEqual(g2.stations.length, 1);
 
 console.log("ALL STELLAR FRONTIER ANDROID TESTS PASSED!");
+
+// Updater check
+const upd = require('./www/updater.js');
+assert(upd.isNewer('1.0.1', '1.0.0') === true);
+assert(upd.isNewer('1.0.0', '1.0.0') === false);
+assert(upd.extractApkAsset({ assets: [{ name: 'test.apk', browser_download_url: 'https://ex/a.apk' }] }) === 'https://ex/a.apk');

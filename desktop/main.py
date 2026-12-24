@@ -18,6 +18,7 @@ from core.galaxy_engine import (
 )
 from core.i18n import t
 from core.tts import DesktopTTS
+from core.updater import check_for_updates, download_and_apply_update
 
 
 WINDOW_W = 1000
@@ -38,6 +39,7 @@ class StellarFrontierApp:
         self.running = True
         self._radar_timer = 0.0
         self._was_locked = False
+        self._pending_update: dict | None = None
 
         self.screen = None
         self.font_lg = None
@@ -99,6 +101,7 @@ class StellarFrontierApp:
                 ("tutorial", t("menu_tutorial", self.lang)),
                 ("stereo", t("menu_stereo_test", self.lang)),
                 ("lang", t("menu_language", self.lang)),
+                ("update", t("menu_update", self.lang, version=__version__)),
                 ("exit", t("menu_exit", self.lang)),
             ])
             return items
@@ -321,6 +324,22 @@ class StellarFrontierApp:
             self._say(self._status_text())
             return
 
+        if self.screen_name == "update_confirm":
+            if key in (pygame.K_RETURN, pygame.K_SPACE) and self._pending_update:
+                ver = str(self._pending_update.get("version", ""))
+                self._say(t("upd_downloading", self.lang, version=ver))
+                ok, info = download_and_apply_update(
+                    str(self._pending_update["download_url"]),
+                    self._pending_update.get("sha256"),
+                )
+                self._pending_update = None
+                self.screen_name = "tutorial"
+                self._say(t("upd_done", self.lang, path=info) if ok else t("upd_error", self.lang, err=info))
+            elif key == pygame.K_ESCAPE:
+                self._pending_update = None
+                self._enter_screen("title")
+            return
+
         if self.screen_name == "tutorial":
             if key in (pygame.K_RETURN, pygame.K_ESCAPE, pygame.K_SPACE):
                 self._enter_screen("title")
@@ -435,6 +454,19 @@ class StellarFrontierApp:
                 self.audio.play("radar_ping", pan=1.0)
             elif action == "lang":
                 self._toggle_language()
+            elif action == "update":
+                self._say(t("upd_checking", self.lang))
+                res = check_for_updates(__version__)
+                if res.get("error"):
+                    self.screen_name = "tutorial"
+                    self._say(t("upd_error", self.lang, err=res["error"]))
+                elif res.get("update_available"):
+                    self._pending_update = res
+                    self.screen_name = "update_confirm"
+                    self._say(t("upd_available", self.lang, version=res["version"]))
+                else:
+                    self.screen_name = "tutorial"
+                    self._say(t("upd_uptodate", self.lang, version=__version__))
             elif action == "exit":
                 self._say(t("goodbye", self.lang))
                 self.running = False
