@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import platform
 import stat
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from typing import Dict, List, Optional, Tuple
 
@@ -70,13 +72,26 @@ def fetch_expected_sha256(sum_url: str, target_asset_name: str, timeout: int = T
     return None
 
 
+def is_trusted_github_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(str(url or "").strip())
+        host = (parsed.hostname or "").lower()
+        return parsed.scheme == "https" and (
+            host == "github.com"
+            or host.endswith(".github.com")
+            or host.endswith(".githubusercontent.com")
+        )
+    except Exception:
+        return False
+
+
 def verify_sha256(file_path: str, expected_hex: str) -> bool:
     h = hashlib.sha256()
     try:
         with open(file_path, "rb") as f:
             for chunk in iter(lambda: f.read(65536), b""):
                 h.update(chunk)
-        return h.hexdigest().lower() == expected_hex.strip().lower()
+        return hmac.compare_digest(h.hexdigest().lower(), expected_hex.strip().lower())
     except Exception:
         return False
 
@@ -133,6 +148,8 @@ def download_and_apply_update(
     binary_prefix: str = DEFAULT_BIN_NAME,
 ) -> Tuple[bool, str]:
     """Download updated binary, validate SHA-256, replace self if frozen, and restart."""
+    if not is_trusted_github_url(download_url):
+        return False, "untrusted_download_url"
     is_win = platform.system().lower() == "windows"
     ext = ".exe" if is_win else ""
     tmp_path = os.path.join(os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd(), f"{binary_prefix}_update.tmp{ext}")
